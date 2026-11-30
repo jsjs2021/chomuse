@@ -1,8 +1,8 @@
 // choreo-xray-proxy-ws: Express + Xray + cloudflared, for Choreo (Service, REST, port 8080)
-// 部署前在 Choreo 里设置环境变量: UUID / ARGO_AUTH / ARGO_DOMAIN / SERVICE_PATH_PREFIX (见 README.md)
-// 传输只用 WebSocket (ws), 不用 xhttp: Web Application (choreoapps.dev) 对 WebSocket 返回 403,
-// 所以节点要走 Service 的 API 网关 (choreoapis.dev 地址), 在那里 ws 能通。
-// 客户端默认走 HTTP/2, 但 Choreo 网关只回 HTTP/1.1, 所以节点里必须带 alpn=http/1.1, 否则连不上。
+// 部署前在 Choreo 里设置环境变量: UUID / ARGO_AUTH / ARGO_DOMAIN (见 README.md)
+// 传输只用 WebSocket (ws), 不用 xhttp。
+// 客户端默认走 HTTP/2, 但 Cloudflare 只回 HTTP/1.1, 所以节点里必须带 alpn=http/1.1, 否则连不上。
+// /sub 直接生成 Tunnel 域名 (ARGO_DOMAIN) 的节点, 路径不带网关前缀, 导入就能用, 不用手动改。
 // Xray 的 web 二进制因为超过 GitHub 网页上传 25MB 限制, 拆成了 web.part00 + web.part01,
 // 启动时由下面这段代码拼回 ./web, 所以 package.json 里不要 chmod web。
 
@@ -13,14 +13,7 @@ const express = require('express');
 // ---------- 环境变量 ----------
 const UUID = process.env.UUID || '11111111-2222-4333-8444-555555555555';
 const ARGO_AUTH = process.env.ARGO_AUTH || ''; // Cloudflare Tunnel token, 必填
-const ARGO_DOMAIN = process.env.ARGO_DOMAIN || ''; // 例如 cho.example.com, 必填 (Tunnel 域名, 也是 /sub 的 Host 回退值)
-// Service 网关的路径前缀, 例如 /hostfree/jiuyao/v1.0; 拼在 WS 路径前面。
-// 网关收到 /hostfree/jiuyao/v1.0/vless 这类请求后, 会去掉前缀再转发给后端, 所以 Xray 里还是 /vless。
-// 如果直接用 Tunnel 域名打开 /sub (不走网关), 设为空就行。
-const SERVICE_PATH_PREFIX = (() => {
-  const p = (process.env.SERVICE_PATH_PREFIX || '').trim().replace(/\/+$/, '');
-  return p ? (p.startsWith('/') ? p : '/' + p) : '';
-})();
+const ARGO_DOMAIN = process.env.ARGO_DOMAIN || ''; // 例如 ff.shange.de, 必填 (Tunnel 域名, /sub 生成节点的地址)
 const NAME = process.env.NAME || 'Choreo';
 const PORT = process.env.SERVER_PORT || process.env.PORT || 3000;
 const XRAY_PORT = 8081; // Xray 监听端口, Tunnel 转发到这里; 不要和 Express 的 8080 冲突
@@ -62,17 +55,18 @@ try {
 }
 
 // ---------- 3. Express: / 和 /sub ----------
-// 节点地址取请求里的 Host 头: 用户从哪个域名打开 /sub, 节点就是那个域名 (Service 网关地址)。
-// Host 取不到时回退到 ARGO_DOMAIN。端口固定 443, TLS, 传输 ws, ALPN 强制 http/1.1。
+// /sub 直接生成 Tunnel 域名 (ARGO_DOMAIN) 的节点: 地址、SNI、ws host 都是 ARGO_DOMAIN,
+// WS 路径不带网关前缀 (就是 /vless?ed=2048), 和 Xray 的 fallback 路径一致, 导入就能用。
+// ARGO_DOMAIN 为空时才回退到请求里的 Host 头。端口固定 443, TLS, 传输 ws, ALPN 强制 http/1.1。
 const app = express();
 app.get('/', (req, res) => res.send('Hello world!'));
 
 function nodeHost(req) {
-  const h = (req.get('host') || '').split(':')[0].trim();
-  return h || ARGO_DOMAIN;
+  if (ARGO_DOMAIN) return ARGO_DOMAIN;
+  return (req.get('host') || '').split(':')[0].trim();
 }
-// 客户端用的 WS 路径, 例如 /hostfree/jiuyao/v1.0/vless?ed=2048 (有前缀) 或 /vless?ed=2048 (无前缀)
-function wsPath(p) { return `${SERVICE_PATH_PREFIX}${p}?ed=2048`; }
+// 客户端用的 WS 路径, 不带网关前缀, 例如 /vless?ed=2048
+function wsPath(p) { return `${p}?ed=2048`; }
 // vless/trojan 链接里的 path 参数: 斜杠编码成 %2F, ?ed=2048 保持原样 (和原来写法一致)
 function encWsPath(p) { return encodeURIComponent(wsPath(p)).replace(/%3F/g, '?').replace(/%3D/g, '='); }
 
