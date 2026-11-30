@@ -5,7 +5,7 @@ endpoints:
     service:
       basePath: /
       port: 8080
-      type: REST
+    type: REST
     networkVisibilities:
       - Public
     schemaFilePath: openapi.yaml
