@@ -1,0 +1,11 @@
+schemaVersion: 1.2
+endpoints:
+  - name: xray-api
+    displayName: xray API
+    service:
+      basePath: /
+      port: 8080
+      type: REST
+    networkVisibilities:
+      - Public
+    schemaFilePath: openapi.yaml
